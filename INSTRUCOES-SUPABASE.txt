@@ -1,0 +1,30 @@
+CASRAPREV + SUPABASE - VERSAO CORRIGIDA
+
+1) No Supabase, confirme que ja existem as tabelas:
+   - profiles
+   - veterinarians
+   - pets
+   - appointments
+
+2) Para teste local, em Authentication > Sign In / Providers > Email, deixe Confirm email desativado.
+   Isso permite que o cadastro crie o usuario no Auth e grave o perfil na tabela profiles no mesmo fluxo.
+
+3) O arquivo supabaseClient.js ja esta usando:
+   - URL: https://svbtldysioichhkviktx.supabase.co
+   - Anon Public Key JWT
+
+4) O auth.js foi convertido com cuidado:
+   - Mantem os nomes das funcoes antigas usadas pelo projeto.
+   - Mantem um cache no localStorage apenas para a interface continuar funcionando.
+   - Login, cadastro, sessao, logout e perfil agora usam Supabase Auth + tabela profiles.
+
+5) O agendamento usa Supabase:
+   - cria/usa o tutor logado
+   - salva o pet em pets
+   - salva o atendimento em appointments
+
+6) Se algo nao salvar:
+   - Abra F12 > Console
+   - Veja a mensagem vermelha
+   - Confira se voce esta usando Live Server/localhost e nao abrindo o HTML direto pelo file://
+
