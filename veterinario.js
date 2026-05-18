@@ -1,22 +1,3 @@
-const VET_CHAVE_USUARIOS = 'castraprev_usuarios';
-const VET_CHAVE_SOLICITACOES = 'castraprev_solicitacoes';
-const VET_CHAVE_VETERINARIOS = 'castraprev_veterinarios';
-const VET_CHAVE_SESSAO = 'castraprev_veterinario_logado';
-
-function vetLerArray(chave) {
-    try {
-        const dados = JSON.parse(localStorage.getItem(chave));
-        return Array.isArray(dados) ? dados : [];
-    } catch (erro) {
-        console.warn(`Erro ao ler ${chave}:`, erro);
-        return [];
-    }
-}
-
-function vetSalvarArray(chave, dados) {
-    localStorage.setItem(chave, JSON.stringify(dados));
-}
-
 function vetLimpar(texto = '') {
     return String(texto)
         .replaceAll('&', '&amp;')
@@ -37,7 +18,7 @@ function vetFormatarData(dataIso = '') {
             hour: '2-digit',
             minute: '2-digit'
         }).format(new Date(dataIso));
-    } catch (erro) {
+    } catch {
         return 'Data não informada';
     }
 }
@@ -55,50 +36,6 @@ function vetEnderecoCompleto(item = {}) {
     return partes.join(', ') || 'Endereço não informado';
 }
 
-function vetGarantirDemo() {
-    const veterinarios = vetLerArray(VET_CHAVE_VETERINARIOS);
-    const existeDemo = veterinarios.some(vet => (vet.email || '').toLowerCase() === 'admin@castraprev.com');
-
-    if (!existeDemo) {
-        veterinarios.unshift({
-            id: 1,
-            nome: 'Dr. Administrador CastraPrev',
-            email: 'admin@castraprev.com',
-            senha: 'admin123',
-            crmv: 'CRMV-RJ 00000',
-            telefone: '(00) 00000-0000',
-            clinica: 'Painel demonstrativo CastraPrev',
-            cidade: 'Três Rios',
-            uf: 'RJ',
-            criadoEm: new Date().toISOString()
-        });
-        vetSalvarArray(VET_CHAVE_VETERINARIOS, veterinarios);
-    }
-}
-
-function vetSessaoAtual() {
-    try {
-        return JSON.parse(localStorage.getItem(VET_CHAVE_SESSAO)) || null;
-    } catch (erro) {
-        return null;
-    }
-}
-
-function vetSalvarSessao(veterinario) {
-    localStorage.setItem(VET_CHAVE_SESSAO, JSON.stringify({
-        id: veterinario.id,
-        nome: veterinario.nome,
-        email: veterinario.email,
-        crmv: veterinario.crmv,
-        clinica: veterinario.clinica
-    }));
-}
-
-function vetSair() {
-    localStorage.removeItem(VET_CHAVE_SESSAO);
-    window.location.href = 'veterinario-login.html';
-}
-
 function vetMostrarAba(aba) {
     document.querySelectorAll('[data-vet-tab]').forEach(botao => {
         botao.classList.toggle('active', botao.dataset.vetTab === aba);
@@ -109,10 +46,40 @@ function vetMostrarAba(aba) {
     });
 }
 
+async function vetSessaoAtual() {
+    if (!window.supabaseClient) return null;
+
+    const { data: authData } = await supabaseClient.auth.getUser();
+    const user = authData?.user;
+
+    if (!user) return null;
+
+    const { data: veterinario, error } = await supabaseClient
+        .from('veterinarians')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('ativo', true)
+        .maybeSingle();
+
+    if (error || !veterinario) return null;
+
+    return {
+        userId: user.id,
+        veterinarioId: veterinario.id,
+        nome: veterinario.nome,
+        email: veterinario.email,
+        crmv: veterinario.crmv,
+        clinica: veterinario.clinica
+    };
+}
+
+async function vetSair() {
+    await supabaseClient.auth.signOut();
+    window.location.href = 'veterinario-login.html';
+}
+
 function vetConfigurarLogin() {
     if (!document.body.classList.contains('vet-login-page')) return;
-
-    vetGarantirDemo();
 
     document.querySelectorAll('[data-vet-tab]').forEach(botao => {
         botao.addEventListener('click', () => vetMostrarAba(botao.dataset.vetTab));
@@ -121,29 +88,45 @@ function vetConfigurarLogin() {
     const formLogin = document.getElementById('form-vet-login');
     const formCadastro = document.getElementById('form-vet-cadastro');
 
-    formLogin?.addEventListener('submit', function (event) {
+    formLogin?.addEventListener('submit', async function (event) {
         event.preventDefault();
 
         const email = document.getElementById('vet-login-email').value.trim().toLowerCase();
         const senha = document.getElementById('vet-login-senha').value.trim();
         const erro = document.getElementById('vet-login-erro');
-        const veterinarios = vetLerArray(VET_CHAVE_VETERINARIOS);
 
-        const encontrado = veterinarios.find(vet => (vet.email || '').toLowerCase() === email && vet.senha === senha);
+        erro.textContent = '';
+        erro.classList.remove('show');
 
-        if (!encontrado) {
+        const { data, error } = await supabaseClient.auth.signInWithPassword({
+            email,
+            password: senha
+        });
+
+        if (error || !data.user) {
             erro.textContent = 'Veterinário não encontrado. Confira o e-mail e a senha.';
             erro.classList.add('show');
             return;
         }
 
-        erro.textContent = '';
-        erro.classList.remove('show');
-        vetSalvarSessao(encontrado);
+        const { data: veterinario } = await supabaseClient
+            .from('veterinarians')
+            .select('*')
+            .eq('user_id', data.user.id)
+            .eq('ativo', true)
+            .maybeSingle();
+
+        if (!veterinario) {
+            await supabaseClient.auth.signOut();
+            erro.textContent = 'Este login não está cadastrado como veterinário.';
+            erro.classList.add('show');
+            return;
+        }
+
         window.location.href = 'veterinario-dashboard.html';
     });
 
-    formCadastro?.addEventListener('submit', function (event) {
+    formCadastro?.addEventListener('submit', async function (event) {
         event.preventDefault();
 
         const nome = document.getElementById('vet-cadastro-nome').value.trim();
@@ -155,6 +138,9 @@ function vetConfigurarLogin() {
         const uf = document.getElementById('vet-cadastro-uf').value.trim().toUpperCase();
         const senha = document.getElementById('vet-cadastro-senha').value.trim();
         const erro = document.getElementById('vet-cadastro-erro');
+
+        erro.textContent = '';
+        erro.classList.remove('show');
 
         if (nome.length < 3) {
             erro.textContent = 'Digite o nome completo do veterinário.';
@@ -180,60 +166,120 @@ function vetConfigurarLogin() {
             return;
         }
 
-        const veterinarios = vetLerArray(VET_CHAVE_VETERINARIOS);
-        const emailExiste = veterinarios.some(vet => (vet.email || '').toLowerCase() === email);
-        const crmvExiste = veterinarios.some(vet => (vet.crmv || '').toLowerCase() === crmv.toLowerCase());
-
-        if (emailExiste) {
-            erro.textContent = 'Este e-mail já está cadastrado como veterinário.';
-            erro.classList.add('show');
-            return;
-        }
-
-        if (crmvExiste) {
-            erro.textContent = 'Este CRMV já está cadastrado.';
-            erro.classList.add('show');
-            return;
-        }
-
-        const novoVeterinario = {
-            id: Date.now(),
-            nome,
+        const { data: authData, error: authError } = await supabaseClient.auth.signUp({
             email,
-            crmv,
-            telefone,
-            clinica,
-            cidade,
-            uf,
-            senha,
-            criadoEm: new Date().toISOString()
-        };
+            password: senha
+        });
 
-        veterinarios.push(novoVeterinario);
-        vetSalvarArray(VET_CHAVE_VETERINARIOS, veterinarios);
-        vetSalvarSessao(novoVeterinario);
+        if (authError || !authData.user) {
+            erro.textContent = authError?.message || 'Erro ao criar login do veterinário.';
+            erro.classList.add('show');
+            return;
+        }
+
+        const { error: vetError } = await supabaseClient
+            .from('veterinarians')
+            .insert({
+                user_id: authData.user.id,
+                nome,
+                email,
+                crmv,
+                telefone,
+                clinica,
+                cidade,
+                uf,
+                ativo: true
+            });
+
+        if (vetError) {
+            erro.textContent = vetError.message;
+            erro.classList.add('show');
+            return;
+        }
+
         window.location.href = 'veterinario-dashboard.html';
     });
 }
 
-function vetObterDadosDashboard() {
-    const usuarios = vetLerArray(VET_CHAVE_USUARIOS);
-    const tutores = usuarios.filter(usuario => (usuario.tipo || 'tutor') === 'tutor');
-    const solicitacoes = vetLerArray(VET_CHAVE_SOLICITACOES);
+async function vetObterDadosDashboard() {
+    const { data: tutores = [] } = await supabaseClient
+        .from('profiles')
+        .select('*')
+        .eq('tipo', 'tutor')
+        .order('created_at', { ascending: false });
 
-    return { usuarios, tutores, solicitacoes };
+    const { data: agendamentos = [], error } = await supabaseClient
+        .from('appointments')
+        .select(`
+            *,
+            tutor:profiles!appointments_tutor_id_fkey(*),
+            pet:pets!appointments_pet_id_fkey(*)
+        `)
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        console.error(error);
+        return { tutores: tutores || [], solicitacoes: [] };
+    }
+
+    const solicitacoes = agendamentos.map(item => {
+        const tutor = item.tutor || {};
+        const pet = item.pet || {};
+
+        return {
+            id: item.id,
+            tutorId: item.tutor_id,
+            petId: item.pet_id,
+            tutorNome: tutor.nome || 'Tutor',
+            tutorEmail: tutor.email || '',
+            tutorTelefone: tutor.telefone || '',
+            tutorFotoPerfil: tutor.foto_perfil || '',
+            tutorEndereco: tutor.endereco || '',
+            tutorNumero: tutor.numero || '',
+            tutorBairro: tutor.bairro || '',
+            tutorCidade: tutor.cidade || '',
+            tutorUf: tutor.uf || '',
+            tutorCep: tutor.cep || '',
+            petNome: pet.nome || 'Pet',
+            petEspecie: pet.especie || '',
+            servico: item.servico || '',
+            status: item.status || 'Aguardando análise',
+            observacoesTutor: item.observacoes_tutor || '',
+            observacoesVeterinario: item.observacoes_veterinario || '',
+            criadoEm: item.created_at,
+            atualizadoEm: item.updated_at
+        };
+    });
+
+    const tutoresFormatados = tutores.map(tutor => ({
+        id: tutor.id,
+        nome: tutor.nome,
+        apelido: tutor.apelido,
+        email: tutor.email,
+        telefone: tutor.telefone,
+        tipo: tutor.tipo,
+        cep: tutor.cep,
+        endereco: tutor.endereco,
+        numero: tutor.numero,
+        bairro: tutor.bairro,
+        cidade: tutor.cidade,
+        uf: tutor.uf,
+        complemento: tutor.complemento,
+        fotoPerfil: tutor.foto_perfil,
+        criadoEm: tutor.created_at,
+        atualizadoEm: tutor.updated_at
+    }));
+
+    return { tutores: tutoresFormatados, solicitacoes };
 }
 
 function vetAtualizarStats(tutores, solicitacoes) {
-    const statTutores = document.getElementById('stat-tutores');
-    const statAnimais = document.getElementById('stat-animais');
-    const statAguardando = document.getElementById('stat-aguardando');
-    const statFinalizados = document.getElementById('stat-finalizados');
-
-    if (statTutores) statTutores.textContent = tutores.length;
-    if (statAnimais) statAnimais.textContent = solicitacoes.length;
-    if (statAguardando) statAguardando.textContent = solicitacoes.filter(item => item.status === 'Aguardando análise').length;
-    if (statFinalizados) statFinalizados.textContent = solicitacoes.filter(item => ['Procedimento realizado', 'Finalizado', 'Castração realizada'].includes(item.status)).length;
+    document.getElementById('stat-tutores').textContent = tutores.length;
+    document.getElementById('stat-animais').textContent = solicitacoes.length;
+    document.getElementById('stat-aguardando').textContent =
+        solicitacoes.filter(item => item.status === 'Aguardando análise').length;
+    document.getElementById('stat-finalizados').textContent =
+        solicitacoes.filter(item => ['Procedimento realizado', 'Finalizado'].includes(item.status)).length;
 }
 
 function vetTextoBusca(item = {}) {
@@ -249,9 +295,8 @@ function vetRenderizarSolicitacoes(solicitacoes) {
     if (!lista) return;
 
     const filtradas = solicitacoes.filter(item => {
-        const combinaBusca = !busca || vetTextoBusca(item).includes(busca);
-        const combinaStatus = !filtroStatus || item.status === filtroStatus;
-        return combinaBusca && combinaStatus;
+        return (!busca || vetTextoBusca(item).includes(busca)) &&
+               (!filtroStatus || item.status === filtroStatus);
     });
 
     lista.innerHTML = filtradas.map(item => {
@@ -273,7 +318,9 @@ function vetRenderizarSolicitacoes(solicitacoes) {
                 <td>${vetLimpar(enderecoCurto)}</td>
                 <td>
                     <select class="vet-status-select" data-status-id="${item.id}">
-                        ${['Aguardando análise', 'Em atendimento', 'Atendimento agendado', 'Procedimento realizado', 'Finalizado', 'Cancelado'].map(status => `<option value="${status}" ${(item.status === status || (item.status === 'Castração agendada' && status === 'Atendimento agendado') || (item.status === 'Castração realizada' && status === 'Procedimento realizado')) ? 'selected' : ''}>${status}</option>`).join('')}
+                        ${['Aguardando análise', 'Em atendimento', 'Atendimento agendado', 'Procedimento realizado', 'Finalizado', 'Cancelado']
+                            .map(status => `<option value="${status}" ${item.status === status ? 'selected' : ''}>${status}</option>`)
+                            .join('')}
                     </select>
                 </td>
                 <td><button type="button" class="vet-btn-small" data-detalhes-solicitacao="${item.id}">Ver detalhes</button></td>
@@ -284,11 +331,11 @@ function vetRenderizarSolicitacoes(solicitacoes) {
     if (vazio) vazio.style.display = filtradas.length ? 'none' : 'block';
 
     lista.querySelectorAll('[data-status-id]').forEach(select => {
-        select.addEventListener('change', () => vetAlterarStatus(Number(select.dataset.statusId), select.value));
+        select.addEventListener('change', () => vetAlterarStatus(select.dataset.statusId, select.value));
     });
 
     lista.querySelectorAll('[data-detalhes-solicitacao]').forEach(botao => {
-        botao.addEventListener('click', () => vetAbrirDetalhesSolicitacao(Number(botao.dataset.detalhesSolicitacao)));
+        botao.addEventListener('click', () => vetAbrirDetalhesSolicitacao(botao.dataset.detalhesSolicitacao));
     });
 }
 
@@ -302,11 +349,7 @@ function vetRenderizarTutores(tutores, solicitacoes) {
     const filtrados = tutores.filter(item => !busca || vetTextoBusca(item).includes(busca));
 
     lista.innerHTML = filtrados.map(tutor => {
-        const totalPets = solicitacoes.filter(item => {
-            const mesmoId = tutor.id && item.tutorId === tutor.id;
-            const mesmoEmail = tutor.email && (item.tutorEmail || '').toLowerCase() === tutor.email.toLowerCase();
-            return mesmoId || mesmoEmail;
-        }).length;
+        const totalPets = solicitacoes.filter(item => item.tutorId === tutor.id).length;
 
         return `
             <tr>
@@ -330,47 +373,53 @@ function vetRenderizarTutores(tutores, solicitacoes) {
     if (vazio) vazio.style.display = filtrados.length ? 'none' : 'block';
 
     lista.querySelectorAll('[data-detalhes-tutor]').forEach(botao => {
-        botao.addEventListener('click', () => vetAbrirDetalhesTutor(Number(botao.dataset.detalhesTutor)));
+        botao.addEventListener('click', () => vetAbrirDetalhesTutor(botao.dataset.detalhesTutor));
     });
 }
 
-function vetAlterarStatus(id, status) {
-    const solicitacoes = vetLerArray(VET_CHAVE_SOLICITACOES);
-    const indice = solicitacoes.findIndex(item => Number(item.id) === Number(id));
+async function vetAlterarStatus(id, status) {
+    const sessao = await vetSessaoAtual();
 
-    if (indice === -1) return;
+    const { error } = await supabaseClient
+        .from('appointments')
+        .update({
+            status,
+            veterinarian_id: sessao?.veterinarioId || null
+        })
+        .eq('id', id);
 
-    solicitacoes[indice] = {
-        ...solicitacoes[indice],
-        status,
-        atualizadoEm: new Date().toISOString()
-    };
+    if (error) {
+        alert('Erro ao atualizar status: ' + error.message);
+        return;
+    }
 
-    vetSalvarArray(VET_CHAVE_SOLICITACOES, solicitacoes);
     vetAtualizarDashboard();
 }
 
-function vetSalvarObservacao(id) {
+async function vetSalvarObservacao(id) {
     const textarea = document.getElementById('observacao-veterinario');
     const mensagem = document.getElementById('mensagem-observacao');
-    const solicitacoes = vetLerArray(VET_CHAVE_SOLICITACOES);
-    const indice = solicitacoes.findIndex(item => Number(item.id) === Number(id));
 
-    if (indice === -1 || !textarea) return;
+    if (!textarea) return;
 
-    solicitacoes[indice] = {
-        ...solicitacoes[indice],
-        observacoesVeterinario: textarea.value.trim(),
-        atualizadoEm: new Date().toISOString()
-    };
+    const { error } = await supabaseClient
+        .from('appointments')
+        .update({
+            observacoes_veterinario: textarea.value.trim()
+        })
+        .eq('id', id);
 
-    vetSalvarArray(VET_CHAVE_SOLICITACOES, solicitacoes);
-    vetAtualizarDashboard(false);
+    if (error) {
+        alert('Erro ao salvar observação: ' + error.message);
+        return;
+    }
 
     if (mensagem) {
         mensagem.textContent = 'Observação salva com sucesso.';
         mensagem.classList.add('show');
     }
+
+    vetAtualizarDashboard(false);
 }
 
 function vetAbrirDrawer(html) {
@@ -387,13 +436,14 @@ function vetAbrirDrawer(html) {
 function vetFecharDrawer() {
     const drawer = document.getElementById('vet-detalhes');
     if (!drawer) return;
+
     drawer.classList.remove('active');
     drawer.setAttribute('aria-hidden', 'true');
 }
 
-function vetAbrirDetalhesSolicitacao(id) {
-    const { solicitacoes } = vetObterDadosDashboard();
-    const item = solicitacoes.find(solicitacao => Number(solicitacao.id) === Number(id));
+async function vetAbrirDetalhesSolicitacao(id) {
+    const { solicitacoes } = await vetObterDadosDashboard();
+    const item = solicitacoes.find(solicitacao => solicitacao.id === id);
 
     if (!item) return;
 
@@ -429,17 +479,13 @@ function vetAbrirDetalhesSolicitacao(id) {
     document.getElementById('salvar-observacao')?.addEventListener('click', () => vetSalvarObservacao(id));
 }
 
-function vetAbrirDetalhesTutor(id) {
-    const { tutores, solicitacoes } = vetObterDadosDashboard();
-    const tutor = tutores.find(usuario => Number(usuario.id) === Number(id));
+async function vetAbrirDetalhesTutor(id) {
+    const { tutores, solicitacoes } = await vetObterDadosDashboard();
+    const tutor = tutores.find(usuario => usuario.id === id);
 
     if (!tutor) return;
 
-    const petsTutor = solicitacoes.filter(item => {
-        const mesmoId = tutor.id && item.tutorId === tutor.id;
-        const mesmoEmail = tutor.email && (item.tutorEmail || '').toLowerCase() === tutor.email.toLowerCase();
-        return mesmoId || mesmoEmail;
-    });
+    const petsTutor = solicitacoes.filter(item => item.tutorId === tutor.id);
 
     vetAbrirDrawer(`
         <span class="vet-badge"><i class="fas fa-user"></i> Cadastro do tutor</span>
@@ -471,14 +517,15 @@ function vetAbrirDetalhesTutor(id) {
     `);
 
     document.querySelectorAll('[data-abrir-pet]').forEach(botao => {
-        botao.addEventListener('click', () => vetAbrirDetalhesSolicitacao(Number(botao.dataset.abrirPet)));
+        botao.addEventListener('click', () => vetAbrirDetalhesSolicitacao(botao.dataset.abrirPet));
     });
 }
 
-function vetAtualizarDashboard(fecharDetalhes = false) {
+async function vetAtualizarDashboard(fecharDetalhes = false) {
     if (!document.body.classList.contains('vet-dashboard-page')) return;
 
-    const { tutores, solicitacoes } = vetObterDadosDashboard();
+    const { tutores, solicitacoes } = await vetObterDadosDashboard();
+
     vetAtualizarStats(tutores, solicitacoes);
     vetRenderizarSolicitacoes(solicitacoes);
     vetRenderizarTutores(tutores, solicitacoes);
@@ -486,10 +533,10 @@ function vetAtualizarDashboard(fecharDetalhes = false) {
     if (fecharDetalhes) vetFecharDrawer();
 }
 
-function vetConfigurarDashboard() {
+async function vetConfigurarDashboard() {
     if (!document.body.classList.contains('vet-dashboard-page')) return;
 
-    const sessao = vetSessaoAtual();
+    const sessao = await vetSessaoAtual();
 
     if (!sessao) {
         window.location.href = 'veterinario-login.html';
@@ -515,6 +562,7 @@ function vetConfigurarDashboard() {
 
     document.getElementById('vet-sair')?.addEventListener('click', vetSair);
     document.getElementById('fechar-detalhes')?.addEventListener('click', vetFecharDrawer);
+
     document.getElementById('vet-detalhes')?.addEventListener('click', event => {
         if (event.target.id === 'vet-detalhes') vetFecharDrawer();
     });
@@ -523,16 +571,15 @@ function vetConfigurarDashboard() {
     document.getElementById('filtro-status')?.addEventListener('change', () => vetAtualizarDashboard());
     document.getElementById('busca-tutor')?.addEventListener('input', () => vetAtualizarDashboard());
 
-    window.addEventListener('storage', event => {
-        if ([VET_CHAVE_USUARIOS, VET_CHAVE_SOLICITACOES].includes(event.key)) {
-            vetAtualizarDashboard();
-        }
-    });
-
     vetAtualizarDashboard();
 }
 
 document.addEventListener('DOMContentLoaded', function () {
+    if (!window.supabaseClient) {
+        alert('Supabase não carregou. Confira a ordem dos scripts no HTML.');
+        return;
+    }
+
     vetConfigurarLogin();
     vetConfigurarDashboard();
 });
